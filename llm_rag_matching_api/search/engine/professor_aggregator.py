@@ -29,7 +29,7 @@ def _normalize_id(raw_id: Any) -> str:
 
 
 @lru_cache(maxsize=1)
-def _load_project_professor_names(file_path: str) -> Dict[str, str]:
+def _load_project_professor_details(file_path: str) -> Dict[str, Dict[str, str]]:
     path = Path(file_path)
     if not path.exists():
         return {}
@@ -40,13 +40,22 @@ def _load_project_professor_names(file_path: str) -> Dict[str, str]:
     except (OSError, json.JSONDecodeError):
         return {}
 
-    names: Dict[str, str] = {}
+    details: Dict[str, Dict[str, str]] = {}
     for project in projects:
         professor_id = _normalize_id(project.get("SQ") or project.get("sq"))
         name = str(project.get("PRJ_RSPR_EMP_NM") or project.get("prj_rspr_emp_nm") or "").strip()
-        if professor_id and name:
-            names.setdefault(professor_id, name)
-    return names
+        department = str(
+            project.get("PRJ_RSPR_EMP_DEPT_NM") or project.get("prj_rspr_emp_dept_nm") or ""
+        ).strip()
+        if not professor_id or not (name or department):
+            continue
+
+        professor_details = details.setdefault(professor_id, {})
+        if name:
+            professor_details.setdefault("NM", name)
+        if department:
+            professor_details.setdefault("HG_NM", department)
+    return details
 
 
 class ProfessorAggregator:
@@ -168,11 +177,14 @@ class ProfessorAggregator:
             return None
         if not (professor_info.get("SQ") or professor_info.get("EMP_NO")):
             return None
-        if doc_type == "project" and not str(professor_info.get("NM") or "").strip():
-            professor_info = self._enrich_project_professor_name(document, professor_info)
+        if doc_type == "project" and (
+            not str(professor_info.get("NM") or "").strip()
+            or not str(professor_info.get("HG_NM") or "").strip()
+        ):
+            professor_info = self._enrich_project_professor_info(document, professor_info)
         return professor_info
 
-    def _enrich_project_professor_name(
+    def _enrich_project_professor_info(
         self,
         document: Dict[str, Any],
         professor_info: Dict[str, Any],
@@ -185,16 +197,28 @@ class ProfessorAggregator:
             or metadata.get("prj_rspr_emp_nm")
             or ""
         ).strip()
+        department = str(
+            document.get("PRJ_RSPR_EMP_DEPT_NM")
+            or document.get("prj_rspr_emp_dept_nm")
+            or metadata.get("PRJ_RSPR_EMP_DEPT_NM")
+            or metadata.get("prj_rspr_emp_dept_nm")
+            or ""
+        ).strip()
 
-        if not name:
+        if not name or not department:
             professor_id = self._normalize_professor_id(professor_info.get("SQ"))
-            name = _load_project_professor_names(str(PROJECT_DATA_FILE)).get(professor_id, "")
+            project_details = _load_project_professor_details(str(PROJECT_DATA_FILE)).get(professor_id, {})
+            name = name or project_details.get("NM", "")
+            department = department or project_details.get("HG_NM", "")
 
-        if not name:
+        if not (name or department):
             return professor_info
 
         enriched_info = dict(professor_info)
-        enriched_info["NM"] = name
+        if name and not str(enriched_info.get("NM") or "").strip():
+            enriched_info["NM"] = name
+        if department and not str(enriched_info.get("HG_NM") or "").strip():
+            enriched_info["HG_NM"] = department
         return enriched_info
 
     def _split_document_ids(self, raw_doc_id: str) -> list[str]:

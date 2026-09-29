@@ -121,11 +121,19 @@ def build_project_professor_info(project: Dict[str, Any]) -> Any:
         return professor_info
 
     name = str(project.get("PRJ_RSPR_EMP_NM") or project.get("prj_rspr_emp_nm") or "").strip()
-    if not name or str(professor_info.get("NM") or "").strip():
+    department = str(
+        project.get("PRJ_RSPR_EMP_DEPT_NM") or project.get("prj_rspr_emp_dept_nm") or ""
+    ).strip()
+    needs_name = name and not str(professor_info.get("NM") or "").strip()
+    needs_department = department and not str(professor_info.get("HG_NM") or "").strip()
+    if not (needs_name or needs_department):
         return professor_info
 
     enriched_info = dict(professor_info)
-    enriched_info["NM"] = name
+    if needs_name:
+        enriched_info["NM"] = name
+    if needs_department:
+        enriched_info["HG_NM"] = department
     return enriched_info
 
 
