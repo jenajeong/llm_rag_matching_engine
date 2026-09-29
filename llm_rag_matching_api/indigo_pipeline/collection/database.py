@@ -317,7 +317,9 @@ def get_project_with_professor_info(conn: IndigoApiClient, limit: Optional[int] 
     emp_df = emp_df.copy()
     project_df["_emp_key"] = project_df[COL_PROJECT_RSPR_EMP_ID].map(_key)
     emp_df["_emp_key"] = emp_df[COL_EMP_NO].map(_key)
-    df = project_df.merge(emp_df[EMPLOYEE_COLUMNS + ["_emp_key"]], on="_emp_key", how="left", suffixes=("", "_emp"))
+    employee_column_map = {column: f"_employee_{column}" for column in EMPLOYEE_COLUMNS}
+    employee_lookup = emp_df[EMPLOYEE_COLUMNS + ["_emp_key"]].rename(columns=employee_column_map)
+    df = project_df.merge(employee_lookup, on="_emp_key", how="left")
     if limit:
         df = df.head(limit)
 
@@ -325,11 +327,15 @@ def get_project_with_professor_info(conn: IndigoApiClient, limit: Optional[int] 
     result = []
     for _, row in df.iterrows():
         project_data = {col: _json_value(row.get(col)) for col in project_columns}
-        has_professor = bool(_str_value(row.get(COL_EMP_SQ)))
+        has_professor = bool(_str_value(row.get(employee_column_map[COL_EMP_SQ])))
+        professor_info = {
+            column: _str_value(row.get(employee_column_map[column]))
+            for column in EMPLOYEE_COLUMNS
+        }
         result.append(
             {
                 "project_data": project_data,
-                "professor_info": _professor_info(row) if has_professor else None,
+                "professor_info": professor_info if has_professor else None,
             }
         )
     return result

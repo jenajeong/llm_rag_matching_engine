@@ -116,24 +116,35 @@ def deduplicate_by_stable_id(data):
 
 
 def build_project_professor_info(project: Dict[str, Any]) -> Any:
-    professor_info = project.get("professor_info")
+    professor_info = project.get("professor_info") or {}
     if not isinstance(professor_info, dict):
-        return professor_info
+        professor_info = {}
 
     name = str(project.get("PRJ_RSPR_EMP_NM") or project.get("prj_rspr_emp_nm") or "").strip()
     department = str(
         project.get("PRJ_RSPR_EMP_DEPT_NM") or project.get("prj_rspr_emp_dept_nm") or ""
     ).strip()
-    needs_name = name and not str(professor_info.get("NM") or "").strip()
-    needs_department = department and not str(professor_info.get("HG_NM") or "").strip()
-    if not (needs_name or needs_department):
+    employee_id = str(project.get("PRJ_RSPR_EMP_ID") or project.get("prj_rspr_emp_id") or "").strip()
+    email = str(project.get("PRJ_RSPR_EMP_EMAIL") or project.get("prj_rspr_emp_email") or "").strip()
+    fallback_values = {
+        "EMP_NO": employee_id,
+        "NM": name,
+        "HG_NM": department,
+        "EMAIL": email,
+    }
+    if not any(value and not str(professor_info.get(key) or "").strip() for key, value in fallback_values.items()):
         return professor_info
 
     enriched_info = dict(professor_info)
-    if needs_name:
-        enriched_info["NM"] = name
-    if needs_department:
-        enriched_info["HG_NM"] = department
+    had_only_project_sq = not any(
+        str(professor_info.get(key) or "").strip()
+        for key in ("EMP_NO", "NM", "COLG_NM", "HG_NM", "WKGD_NM", "EMAIL")
+    )
+    for key, value in fallback_values.items():
+        if value and not str(enriched_info.get(key) or "").strip():
+            enriched_info[key] = value
+    if had_only_project_sq and employee_id:
+        enriched_info["SQ"] = ""
     return enriched_info
 
 
@@ -160,7 +171,8 @@ def filter_project_data(projects: List[Dict]) -> tuple:
             filter_stats['year_filtered'] += 1
             continue
         
-        if not project.get('professor_info'):
+        professor_info = build_project_professor_info(project)
+        if not professor_info:
             filter_stats['professor_filtered'] += 1
             continue
         
@@ -187,7 +199,7 @@ def filter_project_data(projects: List[Dict]) -> tuple:
             'text': preprocessed_text,
             'title': project.get('PRJ_NM'),
             'year': year,
-            'professor_info': build_project_professor_info(project),
+            'professor_info': professor_info,
             'metadata': {
                 'PRJ_RSPR_EMP_ID': project.get('PRJ_RSPR_EMP_ID'),
                 'TOT_RND_AMT': project.get('TOT_RND_AMT'),
