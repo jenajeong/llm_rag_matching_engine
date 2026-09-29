@@ -931,7 +931,7 @@
       resultsEl.className = "result-list";
       resultsEl.innerHTML = pageProfessors.map((professor) => {
         const info = professor.professor_info || {};
-        const name = info.NM || info.name || "이름 없음";
+        const name = info.NM || info.name || info.NAME || info.EMP_NM || info.PROF_NM || info.EMP_NO || "이름 없음";
         const department = [info.COLG_NM, info.HG_NM, info.WKGD_NM].filter(Boolean).join(" · ");
         const email = info.EMAIL || "";
         const docs = collectDocuments(professor);

@@ -1,5 +1,6 @@
 import json
 from collections import defaultdict
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -7,7 +8,45 @@ from .settings import (
     DATA_TRAIN_ARTICLE_FILE,
     DATA_TRAIN_PATENT_FILE,
     DATA_TRAIN_PROJECT_FILE,
+    PROJECT_DATA_FILE,
 )
+
+
+def _normalize_id(raw_id: Any) -> str:
+    if raw_id is None:
+        return ""
+
+    value = str(raw_id).strip()
+    if not value:
+        return ""
+
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return value
+
+    return str(int(number)) if number == int(number) else value
+
+
+@lru_cache(maxsize=1)
+def _load_project_professor_names(file_path: str) -> Dict[str, str]:
+    path = Path(file_path)
+    if not path.exists():
+        return {}
+
+    try:
+        with open(path, "r", encoding="utf-8") as file:
+            projects = json.load(file)
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+    names: Dict[str, str] = {}
+    for project in projects:
+        professor_id = _normalize_id(project.get("SQ") or project.get("sq"))
+        name = str(project.get("PRJ_RSPR_EMP_NM") or project.get("prj_rspr_emp_nm") or "").strip()
+        if professor_id and name:
+            names.setdefault(professor_id, name)
+    return names
 
 
 class ProfessorAggregator:
@@ -42,7 +81,7 @@ class ProfessorAggregator:
 
             original_documents = self._load_original_documents(doc_type, doc_no)
             for original_doc in original_documents:
-                professor_info = self._extract_professor_info(original_doc)
+                professor_info = self._extract_professor_info(original_doc, doc_type)
                 if not professor_info:
                     continue
 
@@ -51,27 +90,17 @@ class ProfessorAggregator:
                 if not professor_id:
                     continue
 
-                if professor_data[professor_id]["professor_info"] is None:
-                    professor_data[professor_id]["professor_info"] = professor_info
+                professor_data[professor_id]["professor_info"] = self._choose_professor_info(
+                    professor_data[professor_id]["professor_info"],
+                    professor_info,
+                )
 
                 professor_data[professor_id]["documents"][doc_type].append(original_doc)
 
         return self._merge_same_professor(dict(professor_data))
 
     def _normalize_professor_id(self, raw_id: Any) -> str:
-        if raw_id is None:
-            return ""
-
-        value = str(raw_id).strip()
-        if not value:
-            return ""
-
-        try:
-            number = float(value)
-        except (TypeError, ValueError):
-            return value
-
-        return str(int(number)) if number == int(number) else value
+        return _normalize_id(raw_id)
 
     def _merge_same_professor(self, professor_data: Dict[str, Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
         if not professor_data:
@@ -113,20 +142,60 @@ class ProfessorAggregator:
 
         for professor_id, data in professor_data.items():
             canonical = find(professor_id)
-            if merged[canonical]["professor_info"] is None:
-                merged[canonical]["professor_info"] = data["professor_info"]
+            merged[canonical]["professor_info"] = self._choose_professor_info(
+                merged[canonical]["professor_info"],
+                data["professor_info"],
+            )
             for doc_type in ("patent", "article", "project"):
                 merged[canonical]["documents"][doc_type].extend(data["documents"].get(doc_type, []))
 
         return dict(merged)
 
-    def _extract_professor_info(self, document: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def _choose_professor_info(self, current: Optional[Dict[str, Any]], candidate: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        if not current:
+            return candidate
+        if not candidate:
+            return current
+        return candidate if self._professor_info_score(candidate) > self._professor_info_score(current) else current
+
+    def _professor_info_score(self, professor_info: Dict[str, Any]) -> int:
+        keys = ("NM", "name", "EMP_NO", "SQ", "EMAIL", "COLG_NM", "HG_NM", "WKGD_NM", "RECHER_REG_NO")
+        return sum(1 for key in keys if str(professor_info.get(key) or "").strip())
+
+    def _extract_professor_info(self, document: Dict[str, Any], doc_type: str = "") -> Optional[Dict[str, Any]]:
         professor_info = document.get("professor_info")
         if not professor_info:
             return None
         if not (professor_info.get("SQ") or professor_info.get("EMP_NO")):
             return None
+        if doc_type == "project" and not str(professor_info.get("NM") or "").strip():
+            professor_info = self._enrich_project_professor_name(document, professor_info)
         return professor_info
+
+    def _enrich_project_professor_name(
+        self,
+        document: Dict[str, Any],
+        professor_info: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        metadata = document.get("metadata") or {}
+        name = str(
+            document.get("PRJ_RSPR_EMP_NM")
+            or document.get("prj_rspr_emp_nm")
+            or metadata.get("PRJ_RSPR_EMP_NM")
+            or metadata.get("prj_rspr_emp_nm")
+            or ""
+        ).strip()
+
+        if not name:
+            professor_id = self._normalize_professor_id(professor_info.get("SQ"))
+            name = _load_project_professor_names(str(PROJECT_DATA_FILE)).get(professor_id, "")
+
+        if not name:
+            return professor_info
+
+        enriched_info = dict(professor_info)
+        enriched_info["NM"] = name
+        return enriched_info
 
     def _split_document_ids(self, raw_doc_id: str) -> list[str]:
         return [part.strip() for part in str(raw_doc_id).split(",") if part.strip()]

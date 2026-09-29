@@ -115,6 +115,20 @@ def deduplicate_by_stable_id(data):
     return list(unique.values()), dup_count
 
 
+def build_project_professor_info(project: Dict[str, Any]) -> Any:
+    professor_info = project.get("professor_info")
+    if not isinstance(professor_info, dict):
+        return professor_info
+
+    name = str(project.get("PRJ_RSPR_EMP_NM") or project.get("prj_rspr_emp_nm") or "").strip()
+    if not name or str(professor_info.get("NM") or "").strip():
+        return professor_info
+
+    enriched_info = dict(professor_info)
+    enriched_info["NM"] = name
+    return enriched_info
+
+
 def filter_project_data(projects: List[Dict]) -> tuple:
     print(f"\n[필터링] 데이터 필터링 시작...")
     print(f"   - 총 프로젝트 수: {len(projects):,}개")
@@ -165,7 +179,7 @@ def filter_project_data(projects: List[Dict]) -> tuple:
             'text': preprocessed_text,
             'title': project.get('PRJ_NM'),
             'year': year,
-            'professor_info': project.get('professor_info'),
+            'professor_info': build_project_professor_info(project),
             'metadata': {
                 'PRJ_RSPR_EMP_ID': project.get('PRJ_RSPR_EMP_ID'),
                 'TOT_RND_AMT': project.get('TOT_RND_AMT'),
