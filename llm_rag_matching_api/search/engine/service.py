@@ -3,6 +3,7 @@ from datetime import datetime
 from typing import Any, Dict, List
 
 from .ahp_config import DEFAULT_TYPE_WEIGHTS
+from .privacy import to_public_professors
 from .professor_aggregator import ProfessorAggregator
 from .ranker import ProfessorRanker
 from .retriever import HybridRetriever
@@ -132,7 +133,7 @@ def recommend_professors(payload: Dict[str, Any]) -> Dict[str, Any]:
         "timestamp": timestamp,
         "total_professors": len(ranked_professors),
         "type_weights": DEFAULT_TYPE_WEIGHTS,
-        "ranked_professors": ranked_professors,
+        "ranked_professors": to_public_professors(ranked_professors),
     }
 
     result = {
